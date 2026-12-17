@@ -35,6 +35,16 @@ def yes_no_kb(prefix: str) -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
+def yes_no_back_kb(prefix: str) -> InlineKeyboardMarkup:
+    """Кнопки Да / Нет + «Назад» для пороговых вопросов."""
+    builder = InlineKeyboardBuilder()
+    builder.button(text="✅ Да", callback_data=f"{prefix}:yes")
+    builder.button(text="❌ Нет", callback_data=f"{prefix}:no")
+    builder.button(text="↩️ Назад", callback_data=f"{prefix}:back")
+    builder.adjust(2, 1)
+    return builder.as_markup()
+
+
 def back_kb(callback: str = "back:main") -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.button(text="↩️ Назад", callback_data=callback)

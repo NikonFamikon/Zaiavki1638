@@ -16,10 +16,9 @@ from aiogram.types import (
 import config
 import db
 from checklist import (
-    FREE_ITEMS,
     LOCATIONS,
-    THRESHOLD_ITEMS,
-    THRESHOLD_LABELS,
+    get_threshold_items,
+    get_free_items,
 )
 from keyboards import (
     admin_menu_kb,
@@ -27,6 +26,7 @@ from keyboards import (
     location_kb,
     main_menu_kb,
     yes_no_kb,
+    yes_no_back_kb,
 )
 from states import AdminFlow, RequestFlow
 
@@ -132,37 +132,41 @@ async def cb_event(callback: CallbackQuery, state: FSMContext) -> None:
 
 async def ask_next_threshold(message: Message, state: FSMContext, edit: bool = True) -> None:
     data = await state.get_data()
+    location = data.get("location", "ГК")
+    threshold_items = get_threshold_items(location)
     idx = data.get("threshold_index", 0)
 
-    if idx >= len(THRESHOLD_ITEMS):
+    if idx >= len(threshold_items):
         # Все пороговые вопросы пройдены — переходим к свободным.
         await state.update_data(free_index=0)
         await state.set_state(RequestFlow.asking_free)
         await ask_next_free(message, state)
         return
 
-    key, label, unit, thr_event, thr_no = THRESHOLD_ITEMS[idx]
+    key, label, unit, thr_event, thr_no = threshold_items[idx]
     threshold = thr_event if data.get("event_tomorrow") else thr_no
     await state.update_data(current_threshold=key)
     await state.set_state(RequestFlow.asking_threshold)
 
     text = f"{label}: больше <b>{threshold} {unit}</b>?"
+    kb = yes_no_back_kb("thr")
     if edit:
-        await message.edit_text(text, reply_markup=yes_no_kb("thr"))
+        await message.edit_text(text, reply_markup=kb)
     else:
-        await message.answer(text, reply_markup=yes_no_kb("thr"))
+        await message.answer(text, reply_markup=kb)
 
 
 async def cb_threshold(callback: CallbackQuery, state: FSMContext) -> None:
     answer = callback.data.split(":", 1)[1]
     data = await state.get_data()
-    key = data.get("current_threshold")
-    label, unit = THRESHOLD_LABELS[key]
+    location = data.get("location", "ГК")
+    threshold_items = get_threshold_items(location)
+    idx = data.get("threshold_index", 0)
+    key, label, unit, _, _ = threshold_items[idx]
 
     if answer == "yes":
         # Хватает — ничего не записываем, идём дальше.
-        idx = data.get("threshold_index", 0) + 1
-        await state.update_data(threshold_index=idx)
+        await state.update_data(threshold_index=idx + 1)
         await ask_next_threshold(callback.message, state)
         await callback.answer()
         return
@@ -172,7 +176,7 @@ async def cb_threshold(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.message.edit_text(
         f"Сколько {label.lower()} осталось? "
         f"(например: «15 {unit}» или просто число)",
-        reply_markup=back_kb(),
+        reply_markup=back_kb("thr:back_amount"),
     )
     await callback.answer()
 
@@ -180,18 +184,48 @@ async def cb_threshold(callback: CallbackQuery, state: FSMContext) -> None:
 @router.message(RequestFlow.waiting_threshold_amount)
 async def msg_threshold_amount(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
-    key = data.get("current_threshold")
-    label, unit = THRESHOLD_LABELS[key]
+    location = data.get("location", "ГК")
+    threshold_items = get_threshold_items(location)
+    idx = data.get("threshold_index", 0)
+    key, label, unit, _, _ = threshold_items[idx]
     answers = data.get("answers", {})
 
     value = message.text.strip()
     answers[key] = f"{label}: {value} {unit}" if unit else f"{label}: {value}"
     await state.update_data(answers=answers)
 
-    idx = data.get("threshold_index", 0) + 1
-    await state.update_data(threshold_index=idx)
+    await state.update_data(threshold_index=idx + 1)
     # После текстового ответа отправляем НОВОЕ сообщение (не редактируем).
     await ask_next_threshold(message, state, edit=False)
+
+
+async def cb_threshold_back(callback: CallbackQuery, state: FSMContext) -> None:
+    """Кнопка «Назад» на пороговом вопросе — вернуться к предыдущему."""
+    data = await state.get_data()
+    idx = data.get("threshold_index", 0)
+
+    if idx <= 0:
+        # Мы на первом пороговом вопросе — возвращаемся к вопросу о мероприятии.
+        await state.set_state(RequestFlow.asking_event)
+        await callback.message.edit_text(
+            "🎉 Планируется ли мероприятие завтра?",
+            reply_markup=yes_no_kb("event"),
+        )
+        await callback.answer()
+        return
+
+    # Возврат на предыдущий пороговый вопрос.
+    await state.update_data(threshold_index=idx - 1)
+    await state.set_state(RequestFlow.asking_threshold)
+    await ask_next_threshold(callback.message, state, edit=True)
+    await callback.answer()
+
+
+async def cb_threshold_back_amount(callback: CallbackQuery, state: FSMContext) -> None:
+    """Кнопка «Назад» на экране ввода остатка — вернуться к текущему вопросу."""
+    await state.set_state(RequestFlow.asking_threshold)
+    await ask_next_threshold(callback.message, state, edit=True)
+    await callback.answer()
 
 
 # --------------------------------------------------------------------------- #
@@ -200,26 +234,50 @@ async def msg_threshold_amount(message: Message, state: FSMContext) -> None:
 
 async def ask_next_free(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
+    location = data.get("location", "ГК")
+    free_items = get_free_items(location)
     idx = data.get("free_index", 0)
 
-    if idx >= len(FREE_ITEMS):
+    if idx >= len(free_items):
         await finish_request(message, state)
         return
 
-    key, category, question = FREE_ITEMS[idx]
+    key, category, question = free_items[idx]
     await state.update_data(current_free=key)
     await state.set_state(RequestFlow.asking_free)
 
     await message.answer(
         f"🧾 <b>{question}</b>\n\n"
         f"<i>Категория: {category}</i>",
-        reply_markup=back_kb("back:free_skip"),
+        reply_markup=back_kb("free:back"),
     )
 
 
 async def cb_free_skip(callback: CallbackQuery, state: FSMContext) -> None:
     # Пропустить текущий свободный вопрос (оставить «—»).
     await _advance_free(callback.message, state, skip=True)
+    await callback.answer()
+
+
+async def cb_free_back(callback: CallbackQuery, state: FSMContext) -> None:
+    """Кнопка «Назад» на свободном вопросе — вернуться к предыдущему."""
+    data = await state.get_data()
+    idx = data.get("free_index", 0)
+
+    if idx <= 0:
+        # Мы на первом свободном вопросе — возвращаемся к последнему пороговому.
+        location = data.get("location", "ГК")
+        threshold_items = get_threshold_items(location)
+        await state.update_data(threshold_index=len(threshold_items) - 1)
+        await state.set_state(RequestFlow.asking_threshold)
+        await ask_next_threshold(callback.message, state, edit=True)
+        await callback.answer()
+        return
+
+    # Возврат на предыдущий свободный вопрос.
+    await state.update_data(free_index=idx - 1)
+    await state.set_state(RequestFlow.asking_free)
+    await ask_next_free(callback.message, state)
     await callback.answer()
 
 
@@ -254,6 +312,8 @@ async def finish_request(message: Message, state: FSMContext) -> None:
 
     location = data.get("location", "?")
     event_tomorrow = data.get("event_tomorrow", False)
+    threshold_items = get_threshold_items(location)
+    free_items = get_free_items(location)
     now = datetime.now()
 
     lines = []
@@ -268,7 +328,7 @@ async def finish_request(message: Message, state: FSMContext) -> None:
     lines.append("")
 
     # Пороговые пункты.
-    for key, label, unit, _, _ in THRESHOLD_ITEMS:
+    for key, label, unit, _, _ in threshold_items:
         value = answers.get(key)
         if value:
             lines.append(f"• {value}")
@@ -278,7 +338,7 @@ async def finish_request(message: Message, state: FSMContext) -> None:
     lines.append("")
 
     # Свободные пункты с категориями.
-    for key, category, _ in FREE_ITEMS:
+    for key, category, _ in free_items:
         value = answers.get(key, "—")
         lines.append(f"• <b>{category}:</b> {value}")
 
@@ -503,8 +563,14 @@ async def callback_dispatch(callback: CallbackQuery, state: FSMContext) -> None:
 
     # Пороговые вопросы Да/Нет (только в состоянии asking_threshold).
     if data.startswith("thr:"):
-        if cur_state == ST_THR:
-            await cb_threshold(callback, state)
+        if data == "thr:back_amount":
+            # «Назад» с экрана ввода остатка.
+            await cb_threshold_back_amount(callback, state)
+        elif cur_state == ST_THR:
+            if data == "thr:back":
+                await cb_threshold_back(callback, state)
+            else:
+                await cb_threshold(callback, state)
         else:
             await callback.answer()
         return
@@ -512,6 +578,11 @@ async def callback_dispatch(callback: CallbackQuery, state: FSMContext) -> None:
     # Пропуск свободного вопроса.
     if data == "back:free_skip":
         await cb_free_skip(callback, state)
+        return
+
+    # Кнопка «Назад» на свободном вопросе.
+    if data == "free:back":
+        await cb_free_back(callback, state)
         return
 
     # Неизвестная кнопка.
