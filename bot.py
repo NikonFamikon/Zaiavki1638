@@ -22,6 +22,7 @@ from checklist import (
 )
 from keyboards import (
     back_kb,
+    confirm_kb,
     location_kb,
     main_menu_kb,
     yes_no_kb,
@@ -156,7 +157,10 @@ async def cb_threshold(callback: CallbackQuery, state: FSMContext) -> None:
     key, label, unit, _, _ = threshold_items[idx]
 
     if answer == "yes":
-        # Хватает — ничего не записываем, идём дальше.
+        # Хватает — убираем возможный старый ответ и идём дальше.
+        answers = data.get("answers", {})
+        answers.pop(key, None)
+        await state.update_data(answers=answers)
         await state.update_data(threshold_index=idx + 1)
         await ask_next_threshold(callback.message, state)
         await callback.answer()
@@ -297,10 +301,9 @@ async def _advance_free(message: Message, state: FSMContext, skip: bool) -> None
 # Формирование и отправка финальной заявки
 # --------------------------------------------------------------------------- #
 
-async def finish_request(message: Message, state: FSMContext) -> None:
-    data = await state.get_data()
+def build_request_text(data: dict, author_name: str) -> str:
+    """Собирает текст финальной заявки из ответов."""
     answers: dict = data.get("answers", {})
-
     location = data.get("location", "?")
     event_tomorrow = data.get("event_tomorrow", False)
     threshold_items = get_threshold_items(location)
@@ -334,31 +337,59 @@ async def finish_request(message: Message, state: FSMContext) -> None:
         lines.append(f"• <b>{category}:</b> {value}")
 
     lines.append("")
-    lines.append(f"👤 <i>Заявку составил: {full_name(message)}</i>")
+    lines.append(f"👤 <i>Заявку составил: {author_name}</i>")
 
-    text = "\n".join(lines)
+    return "\n".join(lines)
+
+
+async def finish_request(message: Message, state: FSMContext) -> None:
+    """Показывает предпросмотр заявки с кнопками подтверждения."""
+    data = await state.get_data()
+    text = build_request_text(data, full_name(message))
+
+    # Сохраняем собранный текст в state, чтобы использовать при отправке.
+    await state.update_data(preview_text=text)
+
+    await message.answer(
+        "📝 <b>Заявка собрана. Проверьте результат:</b>\n\n"
+        + text,
+        reply_markup=confirm_kb(),
+    )
+
+
+async def cb_confirm_edit(callback: CallbackQuery, state: FSMContext) -> None:
+    """Вернуться к редактированию — с первого порогового вопроса."""
+    await state.update_data(threshold_index=0)
+    await state.set_state(RequestFlow.asking_threshold)
+    await ask_next_threshold(callback.message, state, edit=False)
+    await callback.answer()
+
+
+async def cb_confirm_send(callback: CallbackQuery, state: FSMContext) -> None:
+    """Отправить заявку в чат и сохранить в БД."""
+    data = await state.get_data()
+    location = data.get("location", "?")
+    event_tomorrow = data.get("event_tomorrow", False)
+    text = data.get("preview_text") or build_request_text(data, full_name(callback.message))
 
     # Сохраняем в БД.
     db.add_request(
         location=location,
         event_tomorrow=event_tomorrow,
-        author_id=message.from_user.id,
-        author_name=full_name(message),
+        author_id=callback.from_user.id,
+        author_name=full_name(callback.message),
         content=text,
     )
 
-    # Показываем пользователю итог.
-    await message.answer("✅ Заявка собрана! Вот что отправится в чат:")
-    await message.answer(text)
-
     # Отправляем в общий чат.
-    await send_to_chat(message.bot, text)
+    await send_to_chat(callback.message.bot, text)
 
-    await message.answer(
-        "Готово! Заявка отправлена. 🎉",
+    await callback.message.edit_text(
+        "✅ Готово! Заявка отправлена в чат. 🎉",
         reply_markup=main_menu_kb(),
     )
     await state.clear()
+    await callback.answer()
 
 
 # --------------------------------------------------------------------------- #
@@ -461,6 +492,15 @@ async def callback_dispatch(callback: CallbackQuery, state: FSMContext) -> None:
     # Кнопка «Назад» на свободном вопросе.
     if data == "free:back":
         await cb_free_back(callback, state)
+        return
+
+    # Подтверждение заявки: редактировать или отправить.
+    if data == "confirm:edit":
+        await cb_confirm_edit(callback, state)
+        return
+
+    if data == "confirm:send":
+        await cb_confirm_send(callback, state)
         return
 
     # Неизвестная кнопка.

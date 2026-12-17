@@ -48,3 +48,12 @@ def back_kb(callback: str = "back:main") -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.button(text="↩️ Назад", callback_data=callback)
     return builder.as_markup()
+
+
+def confirm_kb() -> InlineKeyboardMarkup:
+    """Кнопки подтверждения заявки: редактировать или отправить."""
+    builder = InlineKeyboardBuilder()
+    builder.button(text="✏️ Вернуться к редактированию", callback_data="confirm:edit")
+    builder.button(text="📤 Отправить заявку", callback_data="confirm:send")
+    builder.adjust(1)
+    return builder.as_markup()
