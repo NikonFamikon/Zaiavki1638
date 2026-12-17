@@ -308,7 +308,7 @@ async def finish_request(message: Message, state: FSMContext) -> None:
     now = datetime.now()
 
     lines = []
-    lines.append("📦 <b>ЗАЯВКА НА КОНЕЦ СМЕНЫ</b>")
+    lines.append("📦 <b>ЗАЯВКА</b>")
     lines.append("")
     lines.append(f"📅 <b>Дата:</b> {now.strftime('%d.%m.%Y')}")
     lines.append(f"📍 <b>Точка:</b> {location}")
