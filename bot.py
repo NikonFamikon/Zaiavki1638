@@ -190,7 +190,8 @@ async def msg_threshold_amount(message: Message, state: FSMContext) -> None:
 
     idx = data.get("threshold_index", 0) + 1
     await state.update_data(threshold_index=idx)
-    await ask_next_threshold(message, state)
+    # После текстового ответа отправляем НОВОЕ сообщение (не редактируем).
+    await ask_next_threshold(message, state, edit=False)
 
 
 # --------------------------------------------------------------------------- #
