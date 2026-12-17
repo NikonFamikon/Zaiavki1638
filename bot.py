@@ -456,6 +456,17 @@ async def msg_admin_remove(message: Message, state: FSMContext) -> None:
 # Запуск
 # --------------------------------------------------------------------------- #
 
+# ДИАГНОСТИКА: ловим любой callback_query и логируем его данные.
+# Этот обработчик — последний, срабатывает только если ни один другой не совпал.
+@router.callback_query()
+async def diag_callback(callback: CallbackQuery, state: FSMContext) -> None:
+    cur_state = await state.get_state()
+    logger.info(
+        "DIAG_CB data=%r state=%r from=%s",
+        callback.data, cur_state, callback.from_user.id,
+    )
+
+
 async def main() -> None:
     if not config.BOT_TOKEN:
         raise RuntimeError(
@@ -472,7 +483,7 @@ async def main() -> None:
     dp = Dispatcher()
     dp.include_router(router)
 
-    logger.info("Бот запускается... КОД_ВЕРСИЯ=stable-v3")
+    logger.info("Бот запускается... КОД_ВЕРСИЯ=diag-v4")
     await dp.start_polling(bot)
 
 
