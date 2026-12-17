@@ -28,4 +28,15 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 ADMIN_ID = _int("ADMIN_ID", 0)
 
 # Путь к файлу базы данных.
-DB_PATH = os.getenv("DB_PATH", "requests.db")
+# По умолчанию используем /app/data (постоянный volume на Bothost),
+# чтобы данные не стирались при пересборке. Если переменная DATA_DIR
+# задана платформой — берём её. Локально можно переопределить через DB_PATH.
+def _default_db_path() -> str:
+    data_dir = os.getenv("DATA_DIR")
+    if data_dir:
+        return os.path.join(data_dir, "requests.db")
+    # На Bothost постоянная папка — /app/data; локально используем корень.
+    return os.path.join(os.getenv("DATA_DIR", "/app/data"), "requests.db")
+
+
+DB_PATH = os.getenv("DB_PATH", _default_db_path())
