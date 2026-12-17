@@ -456,13 +456,6 @@ async def msg_admin_remove(message: Message, state: FSMContext) -> None:
 # Запуск
 # --------------------------------------------------------------------------- #
 
-# Диагностика: ловим ЛЮБОЙ необработанный update, чтобы понять, что приходит.
-@router.update()
-async def catch_all_update(update, **kwargs):
-    logger.info("DIAG update type=%s data=%r", type(update).__name__, update.model_dump())
-    return False
-
-
 async def main() -> None:
     if not config.BOT_TOKEN:
         raise RuntimeError(
@@ -479,7 +472,7 @@ async def main() -> None:
     dp = Dispatcher()
     dp.include_router(router)
 
-    logger.info("Бот запускается... КОД_ВЕРСИЯ=diagnostic-v1")
+    logger.info("Бот запускается... КОД_ВЕРСИЯ=stable-v3")
     await dp.start_polling(bot)
 
 
