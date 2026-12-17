@@ -32,15 +32,6 @@ def init_db() -> None:
             )
             """
         )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS admins (
-                user_id INTEGER PRIMARY KEY,
-                username TEXT,
-                name TEXT
-            )
-            """
-        )
 
 
 def add_request(location: str, event_tomorrow: bool, author_id: int,
@@ -64,30 +55,3 @@ def list_requests(limit: int = 20):
             "SELECT * FROM requests ORDER BY id DESC LIMIT ?", (limit,)
         ).fetchall()
         return [dict(r) for r in rows]
-
-
-def add_admin(user_id: int, username: str | None, name: str | None) -> None:
-    with get_conn() as conn:
-        conn.execute(
-            "INSERT OR REPLACE INTO admins (user_id, username, name) VALUES (?, ?, ?)",
-            (user_id, username, name),
-        )
-
-
-def remove_admin(user_id: int) -> None:
-    with get_conn() as conn:
-        conn.execute("DELETE FROM admins WHERE user_id = ?", (user_id,))
-
-
-def list_admins():
-    with get_conn() as conn:
-        rows = conn.execute("SELECT * FROM admins ORDER BY user_id").fetchall()
-        return [dict(r) for r in rows]
-
-
-def is_admin(user_id: int) -> bool:
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT 1 FROM admins WHERE user_id = ?", (user_id,)
-        ).fetchone()
-        return row is not None

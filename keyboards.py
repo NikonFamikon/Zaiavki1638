@@ -11,7 +11,6 @@ def main_menu_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.button(text="🆕 Новая заявка", callback_data="new_request")
     builder.button(text="📋 Прошлые заявки", callback_data="past_requests")
-    builder.button(text="⚙️ Админ настройки", callback_data="admin_settings")
     builder.adjust(1)
     return builder.as_markup()
 
@@ -48,14 +47,4 @@ def yes_no_back_kb(prefix: str) -> InlineKeyboardMarkup:
 def back_kb(callback: str = "back:main") -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.button(text="↩️ Назад", callback_data=callback)
-    return builder.as_markup()
-
-
-def admin_menu_kb() -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    builder.button(text="👥 Список админов", callback_data="admin:list")
-    builder.button(text="➕ Добавить админа", callback_data="admin:add")
-    builder.button(text="➖ Удалить админа", callback_data="admin:remove")
-    builder.button(text="↩️ Назад", callback_data="back:main")
-    builder.adjust(1)
     return builder.as_markup()

@@ -14,8 +14,3 @@ class RequestFlow(StatesGroup):
 
     # Свободные (текстовые) вопросы — один общий стейт, индекс в data.
     asking_free = State()
-
-
-class AdminFlow(StatesGroup):
-    waiting_add_id = State()
-    waiting_remove_id = State()

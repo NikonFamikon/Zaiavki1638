@@ -21,14 +21,13 @@ from checklist import (
     get_free_items,
 )
 from keyboards import (
-    admin_menu_kb,
     back_kb,
     location_kb,
     main_menu_kb,
     yes_no_kb,
     yes_no_back_kb,
 )
-from states import AdminFlow, RequestFlow
+from states import RequestFlow
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -45,21 +44,15 @@ def full_name(msg: Message) -> str:
     return " ".join(p for p in parts if p)
 
 
-def ensure_admin_seed() -> None:
-    """Добавляет главного админа из config, если он ещё не в БД."""
-    if config.ADMIN_ID and not db.is_admin(config.ADMIN_ID):
-        db.add_admin(config.ADMIN_ID, None, "Главный администратор")
-        logger.info("Главный админ добавлен: %s", config.ADMIN_ID)
-
-
-async def send_to_admins(bot: Bot, text: str) -> None:
-    """Отправляет текст всем админам в личные сообщения."""
-    for admin in db.list_admins():
-        try:
-            await bot.send_message(admin["user_id"], text)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Не удалось отправить админу %s: %s",
-                           admin["user_id"], exc)
+async def send_to_chat(bot: Bot, text: str) -> None:
+    """Отправляет текст в общий чат, заданный в CHAT_ID."""
+    if not config.CHAT_ID:
+        logger.warning("CHAT_ID не задан — заявка не отправлена в чат.")
+        return
+    try:
+        await bot.send_message(config.CHAT_ID, text)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось отправить в чат %s: %s", config.CHAT_ID, exc)
 
 
 # --------------------------------------------------------------------------- #
@@ -69,7 +62,6 @@ async def send_to_admins(bot: Bot, text: str) -> None:
 @router.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext) -> None:
     await state.clear()
-    ensure_admin_seed()
     text = (
         "☕️ Привет! Я помогу составить заявку на продукты и расходники "
         "в конце смены.\n\n"
@@ -357,11 +349,11 @@ async def finish_request(message: Message, state: FSMContext) -> None:
     )
 
     # Показываем пользователю итог.
-    await message.answer("✅ Заявка собрана! Вот что отправится админам:")
+    await message.answer("✅ Заявка собрана! Вот что отправится в чат:")
     await message.answer(text)
 
-    # Отправляем всем админам.
-    await send_to_admins(message.bot, text)
+    # Отправляем в общий чат.
+    await send_to_chat(message.bot, text)
 
     await message.answer(
         "Готово! Заявка отправлена. 🎉",
@@ -401,101 +393,6 @@ async def cb_past_requests(callback: CallbackQuery, state: FSMContext) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Админ-настройки
-# --------------------------------------------------------------------------- #
-
-async def cb_admin_settings(callback: CallbackQuery, state: FSMContext) -> None:
-    await state.clear()
-    user_id = callback.from_user.id
-    if not db.is_admin(user_id):
-        await callback.answer("Доступ только для администраторов", show_alert=True)
-        return
-
-    await callback.message.edit_text(
-        "⚙️ <b>Админ-настройки</b>\n\n"
-        "Здесь можно управлять списком тех, кому приходят заявки.",
-        reply_markup=admin_menu_kb(),
-    )
-    await callback.answer()
-
-
-async def cb_admin_list(callback: CallbackQuery) -> None:
-    admins = db.list_admins()
-    if not admins:
-        await callback.message.edit_text(
-            "Список админов пуст.",
-            reply_markup=admin_menu_kb(),
-        )
-    else:
-        lines = ["👥 <b>Администраторы:</b>", ""]
-        for a in admins:
-            name = a["name"] or a["username"] or str(a["user_id"])
-            lines.append(f"• {name} (ID: {a['user_id']})")
-        await callback.message.edit_text("\n".join(lines), reply_markup=admin_menu_kb())
-    await callback.answer()
-
-
-async def cb_admin_add(callback: CallbackQuery, state: FSMContext) -> None:
-    await state.set_state(AdminFlow.waiting_add_id)
-    await callback.message.edit_text(
-        "➕ Отправь мне Telegram ID пользователя, которого нужно сделать админом.\n\n"
-        "<i>Это число. Его можно узнать у @userinfobot.</i>",
-        reply_markup=back_kb("back:admin"),
-    )
-    await callback.answer()
-
-
-async def cb_admin_remove(callback: CallbackQuery, state: FSMContext) -> None:
-    await state.set_state(AdminFlow.waiting_remove_id)
-    await callback.message.edit_text(
-        "➖ Отправь мне Telegram ID пользователя, которого нужно убрать из админов.",
-        reply_markup=back_kb("back:admin"),
-    )
-    await callback.answer()
-
-
-async def cb_back_admin(callback: CallbackQuery, state: FSMContext) -> None:
-    await state.clear()
-    await callback.message.edit_text(
-        "⚙️ <b>Админ-настройки</b>",
-        reply_markup=admin_menu_kb(),
-    )
-    await callback.answer()
-
-
-@router.message(AdminFlow.waiting_add_id)
-async def msg_admin_add(message: Message, state: FSMContext) -> None:
-    try:
-        user_id = int(message.text.strip())
-    except ValueError:
-        await message.answer("Это не похоже на число. Отправь Telegram ID (число).")
-        return
-
-    db.add_admin(user_id, None, None)
-    await state.clear()
-    await message.answer(
-        f"✅ Пользователь {user_id} добавлен в админы.",
-        reply_markup=admin_menu_kb(),
-    )
-
-
-@router.message(AdminFlow.waiting_remove_id)
-async def msg_admin_remove(message: Message, state: FSMContext) -> None:
-    try:
-        user_id = int(message.text.strip())
-    except ValueError:
-        await message.answer("Это не похоже на число. Отправь Telegram ID (число).")
-        return
-
-    db.remove_admin(user_id)
-    await state.clear()
-    await message.answer(
-        f"✅ Пользователь {user_id} убран из админов.",
-        reply_markup=admin_menu_kb(),
-    )
-
-
-# --------------------------------------------------------------------------- #
 # Единый диспетчер callback-запросов
 # --------------------------------------------------------------------------- #
 
@@ -525,24 +422,6 @@ async def callback_dispatch(callback: CallbackQuery, state: FSMContext) -> None:
 
     if data == "past_requests":
         await cb_past_requests(callback, state)
-        return
-
-    if data == "admin_settings":
-        await cb_admin_settings(callback, state)
-        return
-
-    # Админ-настройки (внутри админ-меню).
-    if data == "admin:list":
-        await cb_admin_list(callback)
-        return
-    if data == "admin:add":
-        await cb_admin_add(callback, state)
-        return
-    if data == "admin:remove":
-        await cb_admin_remove(callback, state)
-        return
-    if data == "back:admin":
-        await cb_back_admin(callback, state)
         return
 
     # Выбор точки (только в состоянии choosing_location).
