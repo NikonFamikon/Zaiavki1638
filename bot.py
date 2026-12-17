@@ -6,9 +6,8 @@ from datetime import datetime
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import State
 from aiogram.types import (
     CallbackQuery,
     Message,
@@ -21,7 +20,6 @@ from checklist import (
     LOCATIONS,
     THRESHOLD_ITEMS,
     THRESHOLD_LABELS,
-    FREE_CATEGORIES,
 )
 from keyboards import (
     admin_menu_kb,
@@ -80,7 +78,6 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
     await message.answer(text, reply_markup=main_menu_kb())
 
 
-@router.callback_query(F.callback_data == "back:main")
 async def cb_back_main(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     await callback.message.edit_text(
@@ -90,11 +87,6 @@ async def cb_back_main(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
 
 
-# --------------------------------------------------------------------------- #
-# Новая заявка — выбор точки
-# --------------------------------------------------------------------------- #
-
-@router.callback_query(F.callback_data == "new_request")
 async def cb_new_request(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     await state.set_state(RequestFlow.choosing_location)
@@ -105,7 +97,6 @@ async def cb_new_request(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
 
 
-@router.callback_query(RequestFlow.choosing_location, F.data.startswith("location:"))
 async def cb_location(callback: CallbackQuery, state: FSMContext) -> None:
     location = callback.data.split(":", 1)[1]
     if location not in LOCATIONS:
@@ -121,7 +112,6 @@ async def cb_location(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
 
 
-@router.callback_query(RequestFlow.asking_event, F.data.startswith("event:"))
 async def cb_event(callback: CallbackQuery, state: FSMContext) -> None:
     answer = callback.data.split(":", 1)[1]
     event_tomorrow = answer == "yes"
@@ -163,7 +153,6 @@ async def ask_next_threshold(message: Message, state: FSMContext, edit: bool = T
         await message.answer(text, reply_markup=yes_no_kb("thr"))
 
 
-@router.callback_query(RequestFlow.asking_threshold, F.data.startswith("thr:"))
 async def cb_threshold(callback: CallbackQuery, state: FSMContext) -> None:
     answer = callback.data.split(":", 1)[1]
     data = await state.get_data()
@@ -227,7 +216,6 @@ async def ask_next_free(message: Message, state: FSMContext) -> None:
     )
 
 
-@router.callback_query(F.data == "back:free_skip")
 async def cb_free_skip(callback: CallbackQuery, state: FSMContext) -> None:
     # Пропустить текущий свободный вопрос (оставить «—»).
     await _advance_free(callback.message, state, skip=True)
@@ -325,7 +313,6 @@ async def finish_request(message: Message, state: FSMContext) -> None:
 # Прошлые заявки
 # --------------------------------------------------------------------------- #
 
-@router.callback_query(F.callback_data == "past_requests")
 async def cb_past_requests(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     requests = db.list_requests(limit=15)
@@ -356,7 +343,6 @@ async def cb_past_requests(callback: CallbackQuery, state: FSMContext) -> None:
 # Админ-настройки
 # --------------------------------------------------------------------------- #
 
-@router.callback_query(F.callback_data == "admin_settings")
 async def cb_admin_settings(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     user_id = callback.from_user.id
@@ -372,7 +358,6 @@ async def cb_admin_settings(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
 
 
-@router.callback_query(F.callback_data == "admin:list")
 async def cb_admin_list(callback: CallbackQuery) -> None:
     admins = db.list_admins()
     if not admins:
@@ -389,7 +374,6 @@ async def cb_admin_list(callback: CallbackQuery) -> None:
     await callback.answer()
 
 
-@router.callback_query(F.callback_data == "admin:add")
 async def cb_admin_add(callback: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(AdminFlow.waiting_add_id)
     await callback.message.edit_text(
@@ -400,7 +384,6 @@ async def cb_admin_add(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
 
 
-@router.callback_query(F.callback_data == "admin:remove")
 async def cb_admin_remove(callback: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(AdminFlow.waiting_remove_id)
     await callback.message.edit_text(
@@ -410,7 +393,6 @@ async def cb_admin_remove(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
 
 
-@router.callback_query(F.callback_data == "back:admin")
 async def cb_back_admin(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     await callback.message.edit_text(
@@ -453,18 +435,87 @@ async def msg_admin_remove(message: Message, state: FSMContext) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Запуск
+# Единый диспетчер callback-запросов
 # --------------------------------------------------------------------------- #
 
-# ДИАГНОСТИКА: ловим любой callback_query и логируем его данные.
-# Этот обработчик — последний, срабатывает только если ни один другой не совпал.
 @router.callback_query()
-async def diag_callback(callback: CallbackQuery, state: FSMContext) -> None:
+async def callback_dispatch(callback: CallbackQuery, state: FSMContext) -> None:
+    """Обрабатывает все inline-кнопки по значению callback.data.
+
+    Используем один обработчик с if/elif вместо отдельных F.callback_data,
+    чтобы гарантированно ловить кнопки в любой версии aiogram.
+    """
+    data = callback.data or ""
     cur_state = await state.get_state()
-    logger.info(
-        "DIAG_CB data=%r state=%r from=%s",
-        callback.data, cur_state, callback.from_user.id,
-    )
+
+    # Строковые имена состояний для корректного сравнения.
+    ST_LOC = RequestFlow.choosing_location.state
+    ST_EVENT = RequestFlow.asking_event.state
+    ST_THR = RequestFlow.asking_threshold.state
+
+    # Главное меню и навигация (доступны всегда).
+    if data == "back:main":
+        await cb_back_main(callback, state)
+        return
+
+    if data == "new_request":
+        await cb_new_request(callback, state)
+        return
+
+    if data == "past_requests":
+        await cb_past_requests(callback, state)
+        return
+
+    if data == "admin_settings":
+        await cb_admin_settings(callback, state)
+        return
+
+    # Админ-настройки (внутри админ-меню).
+    if data == "admin:list":
+        await cb_admin_list(callback)
+        return
+    if data == "admin:add":
+        await cb_admin_add(callback, state)
+        return
+    if data == "admin:remove":
+        await cb_admin_remove(callback, state)
+        return
+    if data == "back:admin":
+        await cb_back_admin(callback, state)
+        return
+
+    # Выбор точки (только в состоянии choosing_location).
+    if data.startswith("location:"):
+        if cur_state == ST_LOC:
+            await cb_location(callback, state)
+        else:
+            await callback.answer("Сначала нажми «Новая заявка»", show_alert=True)
+        return
+
+    # Вопрос про мероприятие (только в состоянии asking_event).
+    if data.startswith("event:"):
+        if cur_state == ST_EVENT:
+            await cb_event(callback, state)
+        else:
+            await callback.answer()
+        return
+
+    # Пороговые вопросы Да/Нет (только в состоянии asking_threshold).
+    if data.startswith("thr:"):
+        if cur_state == ST_THR:
+            await cb_threshold(callback, state)
+        else:
+            await callback.answer()
+        return
+
+    # Пропуск свободного вопроса.
+    if data == "back:free_skip":
+        await cb_free_skip(callback, state)
+        return
+
+    # Неизвестная кнопка.
+    logger.info("Неизвестный callback data=%r state=%r", data, cur_state)
+    await callback.answer()
 
 
 async def main() -> None:
@@ -483,7 +534,7 @@ async def main() -> None:
     dp = Dispatcher()
     dp.include_router(router)
 
-    logger.info("Бот запускается... КОД_ВЕРСИЯ=diag-v4")
+    logger.info("Бот запускается... КОД_ВЕРСИЯ=stable-v5")
     await dp.start_polling(bot)
 
 
