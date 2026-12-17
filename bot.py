@@ -63,8 +63,7 @@ async def send_to_chat(bot: Bot, text: str) -> None:
 async def cmd_start(message: Message, state: FSMContext) -> None:
     await state.clear()
     text = (
-        "☕️ Привет! Я помогу составить заявку на продукты и расходники "
-        "в конце смены.\n\n"
+        "☕️ Привет! Это бот, призванный помочь при составлении заявки в конце смены.\n\n"
         "Выбери действие:"
     )
     await message.answer(text, reply_markup=main_menu_kb())
@@ -83,7 +82,7 @@ async def cb_new_request(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     await state.set_state(RequestFlow.choosing_location)
     await callback.message.edit_text(
-        "📍 Выбери точку кофейни, для которой составляем заявку:",
+        "📍 Выбери точку, для которой составляем заявку:",
         reply_markup=location_kb(),
     )
     await callback.answer()
