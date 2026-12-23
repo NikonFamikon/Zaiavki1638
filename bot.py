@@ -23,6 +23,7 @@ from checklist import (
 from keyboards import (
     back_kb,
     confirm_kb,
+    free_kb,
     location_kb,
     main_menu_kb,
     yes_no_kb,
@@ -241,11 +242,32 @@ async def ask_next_free(message: Message, state: FSMContext) -> None:
     await state.update_data(current_free=key)
     await state.set_state(RequestFlow.asking_free)
 
+    # Кнопка «Всё есть» только для вопросов, где нужно указать, что есть/нет.
+    if key != "water":
+        reply_markup = free_kb()
+    else:
+        reply_markup = back_kb("free:back")
+
     await message.answer(
         f"🧾 <b>{question}</b>\n\n"
         f"<i>Категория: {category}</i>",
-        reply_markup=back_kb("free:back"),
+        reply_markup=reply_markup,
     )
+
+
+async def cb_free_all_exist(callback: CallbackQuery, state: FSMContext) -> None:
+    """Кнопка «✅ Всё есть» — пропускает текущий свободный вопрос,
+    но записывает ответ «Всё есть»."""
+    data = await state.get_data()
+    key = data.get("current_free")
+    answers = data.get("answers", {})
+    if key is not None:
+        answers[key] = "Всё есть"
+    await state.update_data(answers=answers)
+    idx = data.get("free_index", 0) + 1
+    await state.update_data(free_index=idx)
+    await ask_next_free(callback.message, state)
+    await callback.answer()
 
 
 async def cb_free_skip(callback: CallbackQuery, state: FSMContext) -> None:
@@ -327,7 +349,7 @@ def build_request_text(data: dict, author_name: str) -> str:
         if value:
             lines.append(f"• {value}")
         else:
-            lines.append(f"• {label}: достаточно ✅")
+            lines.append(f"• {label}: ✅")
 
     lines.append("")
 
@@ -492,6 +514,11 @@ async def callback_dispatch(callback: CallbackQuery, state: FSMContext) -> None:
     # Кнопка «Назад» на свободном вопросе.
     if data == "free:back":
         await cb_free_back(callback, state)
+        return
+
+    # Кнопка «✅ Всё есть» на свободном вопросе.
+    if data == "free:all_exist":
+        await cb_free_all_exist(callback, state)
         return
 
     # Подтверждение заявки: редактировать или отправить.

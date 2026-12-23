@@ -50,6 +50,15 @@ def back_kb(callback: str = "back:main") -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
+def free_kb() -> InlineKeyboardMarkup:
+    """Кнопки для свободных вопросов: «Назад» и «Всё есть»."""
+    builder = InlineKeyboardBuilder()
+    builder.button(text="↩️ Назад", callback_data="free:back")
+    builder.button(text="✅ Всё есть", callback_data="free:all_exist")
+    builder.adjust(1, 1)
+    return builder.as_markup()
+
+
 def confirm_kb() -> InlineKeyboardMarkup:
     """Кнопки подтверждения заявки: редактировать или отправить."""
     builder = InlineKeyboardBuilder()
